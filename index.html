@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>3D Ghost Brush</title>
+    <style>
+        body {
+            margin: 0; background: #050505; color: #00ffcc;
+            display: flex; flex-direction: column; justify-content: center;
+            align-items: center; min-height: 100vh; font-family: monospace;
+            overflow: hidden; user-select: none;
+        }
+        #grid {
+            display: grid; grid-template-columns: repeat(100, 6px);
+            grid-template-rows: repeat(100, 6px); gap: 1px;
+            background: #111; border: 1px solid #333;
+            cursor: none; /* Hide default cursor to use the ghost pixel */
+        }
+        .cell { width: 6px; height: 6px; background: #000; }
+        .center { background: #fff !important; box-shadow: 0 0 10px #fff; }
+        #ui { margin-bottom: 10px; text-align: center; line-height: 1.4; }
+        .depth-info { color: #ff0055; font-weight: bold; font-size: 1.2em; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <b>3D GHOST BRUSH</b><br>
+        WASD: Rotate | QE: <span class="depth-info">Depth</span> | Drag: Paint<br>
+        Brush Depth: <span id="depth-val" class="depth-info">0</span>
+    </div>
+    <div id="grid"></div>
+
+    <script>
+        const SIZE = 100;
+        const grid = document.getElementById('grid');
+        const depthDisplay = document.getElementById('depth-val');
+        const cells = [];
+        const voxels = []; 
+        let rotX = 0, rotY = 0, brushDepth = 0;
+        let isMouseDown = false;
+        let lastMouseIdx = -1;
+
+        const keys = { w: false, a: false, s: false, d: false, q: false, e: false };
+
+        // Initialize Grid
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < SIZE * SIZE; i++) {
+            const c = document.createElement('div');
+            c.className = 'cell';
+            c.addEventListener('mousedown', () => { isMouseDown = true; addVoxel(i); });
+            c.addEventListener('mouseenter', () => { 
+                lastMouseIdx = i;
+                if (isMouseDown) addVoxel(i); 
+            });
+            frag.appendChild(c);
+            cells.push(c);
+        }
+        grid.appendChild(frag);
+
+        window.addEventListener('keydown', (e) => { if(keys.hasOwnProperty(e.key.toLowerCase())) keys[e.key.toLowerCase()] = true; });
+        window.addEventListener('keyup', (e) => { if(keys.hasOwnProperty(e.key.toLowerCase())) keys[e.key.toLowerCase()] = false; });
+        window.addEventListener('mouseup', () => isMouseDown = false);
+
+        function addVoxel(index) {
+            let sX = (index % SIZE) - 50;
+            let sY = Math.floor(index / SIZE) - 50;
+            const cX = Math.cos(rotX), sX1 = Math.sin(rotX);
+            const cY = Math.cos(rotY), sY1 = Math.sin(rotY);
+            
+            let x = sX * cY + (sY * sX1 + brushDepth * cX) * sY1;
+            let y = sY * cX - brushDepth * sX1;
+            let z = -sX * sY1 + (sY * sX1 + brushDepth * cX) * cY;
+
+            voxels.push({x, y, z});
+        }
+
+        function getDepthColor(z, isGhost = false) {
+            let factor = (z + 50) / 100;
+            factor = Math.max(0, Math.min(1, factor));
+            const r = Math.floor(factor * 255);
+            const g = Math.floor((1 - factor) * 200 + 55);
+            const b = Math.floor((1 - factor) * 200);
+            
+            // If it's the ghost brush, make it pulse or glow brighter
+            if (isGhost) return `rgb(${Math.min(255, r+50)}, ${Math.min(255, g+50)}, ${Math.min(255, b+50)})`;
+            return `rgb(${r}, ${g}, ${b})`;
+        }
+
+        function loop() {
+            let changed = false;
+            if (keys.w) { rotX -= 0.05; changed = true; }
+            if (keys.s) { rotX += 0.05; changed = true; }
+            if (keys.a) { rotY -= 0.05; changed = true; }
+            if (keys.d) { rotY += 0.05; changed = true; }
+            if (keys.q) { brushDepth -= 1; changed = true; }
+            if (keys.e) { brushDepth += 1; changed = true; }
+
+            // Always update HUD
+            depthDisplay.innerText = brushDepth;
+            
+            // Re-render every frame to keep ghost pixel smooth
+            render();
+            requestAnimationFrame(loop);
+        }
+
+        function render() {
+            // 1. Clear grid
+            for (let i = 0; i < cells.length; i++) {
+                const r = Math.floor(i / SIZE);
+                const c = i % SIZE;
+                cells[i].style.backgroundColor = "";
+                cells[i].style.boxShadow = "";
+                cells[i].className = (r === 49 || r === 50) && (c === 49 || c === 50) ? 'cell center' : 'cell';
+            }
+
+            const cX = Math.cos(rotX), sX = Math.sin(rotX);
+            const cY = Math.cos(rotY), sY = Math.sin(rotY);
+
+            // 2. Render Saved Voxels
+            voxels.forEach(v => {
+                let x1 = v.x * cY - v.z * sY;
+                let z1 = v.x * sY + v.z * cY;
+                let y1 = v.y * cX + z1 * sX;
+                let depthZ = v.y * -sX + z1 * cX;
+
+                let px = Math.round(x1 + 50);
+                let py = Math.round(y1 + 50);
+
+                if (px >= 0 && px < SIZE && py >= 0 && py < SIZE) {
+                    const idx = py * SIZE + px;
+                    if (cells[idx]) cells[idx].style.backgroundColor = getDepthColor(depthZ);
+                }
+            });
+
+            // 3. Render Ghost Brush
+            if (lastMouseIdx !== -1) {
+                const color = getDepthColor(brushDepth, true);
+                cells[lastMouseIdx].style.backgroundColor = color;
+                cells[lastMouseIdx].style.boxShadow = `0 0 15px ${color}`;
+                cells[lastMouseIdx].style.zIndex = "100";
+            }
+        }
+
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
